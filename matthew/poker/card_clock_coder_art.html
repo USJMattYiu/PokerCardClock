@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Card Coder Clock</title>
+  <style>
+    :root{
+      --bg:#0b1020;
+      --grid-off:#142046;
+      --border:#6d7cff;
+      --red:#ff3355;
+      --white:#e5e7eb;
+      --accent:#9ae6b4;
+    }
+    html,body{height:100%;margin:0;background:var(--bg);font-family:ui-monospace, Menlo, Monaco, Consolas, "Courier New", monospace;}
+    .wrap{height:100%;display:flex;align-items:center;justify-content:center;}
+    canvas{background:var(--bg);border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.35);}
+    .hint{position:fixed;left:12px;bottom:10px;color:rgba(229,231,235,.75);font-size:12px}
+    .controls{
+      position:fixed;
+      right:12px;
+      bottom:10px;
+      display:flex;
+      gap:10px;
+      align-items:center;
+      background:rgba(11,16,32,.55);
+      border:1px solid rgba(109,124,255,.35);
+      padding:8px 10px;
+      border-radius:12px;
+      backdrop-filter: blur(8px);
+    }
+    .controls label{color:rgba(229,231,235,.85);font-size:12px}
+    .controls select{
+      background:rgba(20,32,70,.85);
+      color:rgba(229,231,235,.95);
+      border:1px solid rgba(109,124,255,.45);
+      border-radius:10px;
+      padding:6px 10px;
+      font: 600 12px ui-monospace, Menlo, Monaco, Consolas, "Courier New", monospace;
+      outline:none;
+    }
+    .btn{
+      background:rgba(20,32,70,.85);
+      color:rgba(229,231,235,.95);
+      border:1px solid rgba(109,124,255,.45);
+      border-radius:10px;
+      padding:6px 10px;
+      font: 700 12px ui-monospace, Menlo, Monaco, Consolas, "Courier New", monospace;
+      cursor:pointer;
+      user-select:none;
+    }
+    .btn:active{transform: translateY(1px);}
+    .tzpanel{
+      position:fixed;
+      left:12px;
+      bottom:42px;
+      display:none;
+      gap:10px;
+      align-items:center;
+      background:rgba(11,16,32,.70);
+      border:1px solid rgba(109,124,255,.35);
+      padding:10px 10px;
+      border-radius:12px;
+      backdrop-filter: blur(8px);
+    }
+    .tzpanel label{color:rgba(229,231,235,.85);font-size:12px}
+  </style>
+</head>
+<body>
+  <div class="wrap"><canvas id="c" width="900" height="320"></canvas></div>
+  <div class="hint">Press Esc to close tab.</div>
+  <button class="btn" id="tzBtn" style="position:fixed;left:12px;bottom:10px">Timezone</button>
+  <div class="tzpanel" id="tzPanel">
+    <label for="tz">TZ</label>
+    <select id="tz">
+      <option value="local">Local</option>
+      <option value="UTC">UTC</option>
+      <option value="America/New_York">America/New_York</option>
+      <option value="America/Chicago">America/Chicago</option>
+      <option value="America/Denver">America/Denver</option>
+      <option value="America/Los_Angeles">America/Los_Angeles</option>
+      <option value="Europe/London">Europe/London</option>
+      <option value="Europe/Paris">Europe/Paris</option>
+      <option value="Asia/Tokyo">Asia/Tokyo</option>
+      <option value="Australia/Sydney">Australia/Sydney</option>
+    </select>
+    <button class="btn" id="tzClose">Close</button>
+  </div>
+  <div class="controls">
+    <label for="suit">Suit</label>
+    <select id="suit">
+      <option value="auto">Auto</option>
+      <option value="hearts">Hearts (♥)</option>
+      <option value="spades">Spades (♠)</option>
+      <option value="diamonds">Diamonds (♦)</option>
+      <option value="clubs">Clubs (♣)</option>
+      <option value="mixed">Mixed (random per digit)</option>
+    </select>
+    <select id="mixedAction" style="display:none">
+      <option value="keep">Keep</option>
+      <option value="randomize">Randomize</option>
+    </select>
+  </div>
+<script>
+const BG = "#0b1020";
+const GRID_OFF = "#142046";
+const BORDER = "#6d7cff";
+const RED = "#ff3355";
+const WHITE = "#e5e7eb";
+const GREEN = "#22c55e";
+const YELLOW = "#facc15";
+const ACCENT = "#9ae6b4";
+
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+let scale = 1;
+
+// Each clock digit is a card.
+const layout = ["d","d",":","d","d",":","d","d"];
+
+const SUITS = {
+  hearts:   {sym:"♥", color: RED},
+  spades:   {sym:"♠", color: WHITE},
+  diamonds: {sym:"♦", color: YELLOW},
+  clubs:    {sym:"♣", color: GREEN},
+};
+const suitSelect = document.getElementById("suit");
+const mixedAction = document.getElementById("mixedAction");
+const DEFAULT_SUIT = "auto";
+const DIGIT_POS = [0,1,3,4,6,7]; // indexes in chars/layout that are digits
+const tzBtn = document.getElementById("tzBtn");
+const tzPanel = document.getElementById("tzPanel");
+const tzSelect = document.getElementById("tz");
+const tzClose = document.getElementById("tzClose");
+const DEFAULT_TZ = "local";
+
+function safeGetStoredSuit(){
+  try { return localStorage.getItem("cardClock.suit"); } catch { return null; }
+}
+function safeSetStoredSuit(v){
+  try { localStorage.setItem("cardClock.suit", v); } catch {}
+}
+function safeGetStoredMixed(){
+  try { return localStorage.getItem("cardClock.mixedSuits"); } catch { return null; }
+}
+function safeSetStoredMixed(v){
+  try { localStorage.setItem("cardClock.mixedSuits", v); } catch {}
+}
+function safeGetStoredTZ(){
+  try { return localStorage.getItem("cardClock.tz"); } catch { return null; }
+}
+function safeSetStoredTZ(v){
+  try { localStorage.setItem("cardClock.tz", v); } catch {}
+}
+
+function getSuitChoice(){
+  const v = (suitSelect && suitSelect.value) ? suitSelect.value : "auto";
+  return (v in SUITS || v === "auto" || v === "mixed") ? v : "auto";
+}
+
+function getTZChoice(){
+  const v = (tzSelect && tzSelect.value) ? tzSelect.value : "local";
+  return v || "local";
+}
+
+function randomSuitKey(){
+  const keys = Object.keys(SUITS);
+  return keys[(Math.random()*keys.length)|0];
+}
+
+function loadOrCreateMixedMap(forceRandomize){
+  let map = null;
+  if (!forceRandomize){
+    const raw = safeGetStoredMixed();
+    if (raw){
+      try { map = JSON.parse(raw); } catch { map = null; }
+    }
+  }
+  if (!map || typeof map !== "object"){
+    map = {};
+    for (const pos of DIGIT_POS) map[pos] = randomSuitKey();
+    safeSetStoredMixed(JSON.stringify(map));
+  }
+  // Ensure all digit positions exist
+  let changed = false;
+  for (const pos of DIGIT_POS){
+    if (!map[pos] || !(map[pos] in SUITS)){
+      map[pos] = randomSuitKey();
+      changed = true;
+    }
+  }
+  if (changed) safeSetStoredMixed(JSON.stringify(map));
+  return map;
+}
+
+function suitForSecond(sec){
+  const choice = getSuitChoice();
+  if (choice !== "auto"){
+    if (choice === "mixed"){
+      // For mixed we don't use a single suit; caller will choose per digit.
+      return ["", WHITE];
+    }
+    const s = SUITS[choice];
+    return [s.sym, s.color];
+  }
+  // Auto: alternate red hearts and black spades.
+  return (sec % 2 === 0) ? [SUITS.hearts.sym, SUITS.hearts.color] : [SUITS.spades.sym, SUITS.spades.color];
+}
+
+function digitToRank(d){
+  // Make the digit feel like a card rank.
+  // 0 -> "10", 1 -> "A", 2-9 -> "2"-"9"
+  if (d === "0") return "10";
+  if (d === "1") return "A";
+  return d;
+}
+
+function roundRect(x,y,w,h,r){
+  const rr = Math.min(r, w/2, h/2);
+  ctx.beginPath();
+  ctx.moveTo(x+rr, y);
+  ctx.arcTo(x+w, y, x+w, y+h, rr);
+  ctx.arcTo(x+w, y+h, x, y+h, rr);
+  ctx.arcTo(x, y+h, x, y, rr);
+  ctx.arcTo(x, y, x+w, y, rr);
+  ctx.closePath();
+}
+
+function drawMiniCard(x,y,w,h,rank,suitSymbol,suitColor){
+  // Card body
+  roundRect(x, y, w, h, 14*scale);
+  ctx.fillStyle = GRID_OFF;
+  ctx.fill();
+  ctx.lineWidth = 3*scale;
+  ctx.strokeStyle = BORDER;
+  ctx.stroke();
+
+  // Subtle scanline-ish texture
+  ctx.save();
+  ctx.globalAlpha = 0.18;
+  ctx.strokeStyle = (suitColor === RED) ? ACCENT : "#22c55e";
+  ctx.lineWidth = 1*scale;
+  for (let yy = y + 10*scale; yy < y + h; yy += 10*scale){
+    ctx.beginPath();
+    ctx.moveTo(x + 10*scale, yy);
+    ctx.lineTo(x + w - 10*scale, yy);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Corner rank+suit
+  ctx.fillStyle = suitColor;
+  ctx.font = `bold ${18*scale}px Courier New, monospace`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillText(rank, x + 12*scale, y + 10*scale);
+  ctx.font = `bold ${18*scale}px Courier New, monospace`;
+  ctx.fillText(suitSymbol, x + 12*scale, y + 30*scale);
+
+  ctx.save();
+  ctx.translate(x + w, y + h);
+  ctx.rotate(Math.PI);
+  ctx.fillStyle = suitColor;
+  ctx.font = `bold ${18*scale}px Courier New, monospace`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillText(rank, 12*scale, 10*scale);
+  ctx.fillText(suitSymbol, 12*scale, 30*scale);
+  ctx.restore();
+
+  // Center rank
+  ctx.fillStyle = suitColor;
+  ctx.font = `900 ${64*scale}px Courier New, monospace`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(rank, x + w/2, y + h/2 - 6*scale);
+
+  // Center suit overlay
+  ctx.globalAlpha = 0.85;
+  ctx.fillStyle = suitColor;
+  ctx.font = `900 ${44*scale}px Courier New, monospace`;
+  ctx.fillText(suitSymbol, x + w/2, y + h/2 + 44*scale);
+  ctx.globalAlpha = 1;
+}
+
+function drawColon(x,y,w,h,suitSymbol,suitColor){
+  // Two small pips between cards
+  const cx = x + w/2;
+  ctx.fillStyle = suitColor;
+  ctx.font = `900 ${28*scale}px Courier New, monospace`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(suitSymbol, cx, y + h*0.38);
+  ctx.fillText(suitSymbol, cx, y + h*0.62);
+}
+
+function resize(){
+  const w = Math.min(window.innerWidth, 1200);
+  const h = Math.min(window.innerHeight, 520);
+  canvas.width = w;
+  canvas.height = h;
+  // Basic scale knob so the card sizes stay sane across windows.
+  scale = Math.max(0.8, Math.min(1.6, Math.min(w/900, h/320)));
+}
+window.addEventListener("resize", resize);
+resize();
+
+// Init suit selector (default -> stored -> fallback)
+if (suitSelect){
+  const stored = safeGetStoredSuit();
+  const valid = (v)=> (v in SUITS || v === "auto" || v === "mixed");
+  const initial = (stored && valid(stored)) ? stored : DEFAULT_SUIT;
+  suitSelect.value = valid(initial) ? initial : "auto";
+  suitSelect.addEventListener("change", () => safeSetStoredSuit(getSuitChoice()));
+}
+if (mixedAction){
+  mixedAction.addEventListener("change", () => {
+    if (getSuitChoice() === "mixed" && mixedAction.value === "randomize"){
+      loadOrCreateMixedMap(true);
+      mixedAction.value = "keep";
+    }
+  });
+}
+
+function syncMixedUI(){
+  if (!mixedAction) return;
+  const isMixed = (getSuitChoice() === "mixed");
+  mixedAction.style.display = isMixed ? "inline-block" : "none";
+}
+if (suitSelect){
+  suitSelect.addEventListener("change", syncMixedUI);
+}
+syncMixedUI();
+
+// Init timezone picker + button
+if (tzSelect){
+  const storedTZ = safeGetStoredTZ();
+  const initialTZ = storedTZ ? storedTZ : DEFAULT_TZ;
+  // If initial isn't in list, keep it but still allow custom input via prompt.
+  const optionValues = Array.from(tzSelect.options).map(o => o.value);
+  if (optionValues.includes(initialTZ)){
+    tzSelect.value = initialTZ;
+  } else if (initialTZ){
+    const opt = document.createElement("option");
+    opt.value = initialTZ;
+    opt.textContent = initialTZ;
+    tzSelect.appendChild(opt);
+    tzSelect.value = initialTZ;
+  }
+  tzSelect.addEventListener("change", () => safeSetStoredTZ(getTZChoice()));
+}
+
+function setTZPanelOpen(open){
+  if (!tzPanel) return;
+  tzPanel.style.display = open ? "flex" : "none";
+}
+if (tzBtn){
+  tzBtn.addEventListener("click", () => {
+    const open = tzPanel && tzPanel.style.display !== "flex";
+    setTZPanelOpen(open);
+  });
+  tzBtn.addEventListener("contextmenu", (e) => {
+    // Right-click lets you type any IANA timezone string.
+    e.preventDefault();
+    const current = getTZChoice();
+    const next = prompt("Enter IANA timezone (e.g. UTC, America/New_York, Asia/Tokyo):", current);
+    if (next && tzSelect){
+      const val = next.trim();
+      if (val){
+        const optionValues = Array.from(tzSelect.options).map(o => o.value);
+        if (!optionValues.includes(val)){
+          const opt = document.createElement("option");
+          opt.value = val;
+          opt.textContent = val;
+          tzSelect.appendChild(opt);
+        }
+        tzSelect.value = val;
+        safeSetStoredTZ(val);
+      }
+    }
+  });
+}
+if (tzClose){
+  tzClose.addEventListener("click", () => setTZPanelOpen(false));
+}
+
+// Time formatter cache
+const dtfCache = new Map();
+function getTimePartsInTZ(date, tz){
+  if (!tz || tz === "local"){
+    const hh = String(date.getHours()).padStart(2,"0");
+    const mm = String(date.getMinutes()).padStart(2,"0");
+    const ss = String(date.getSeconds()).padStart(2,"0");
+    return [hh, mm, ss];
+  }
+  let fmt = dtfCache.get(tz);
+  if (!fmt){
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      hour12: false,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    dtfCache.set(tz, fmt);
+  }
+  const parts = fmt.formatToParts(date);
+  const get = (type)=> (parts.find(p=>p.type===type)?.value ?? "00");
+  return [get("hour"), get("minute"), get("second")];
+}
+
+function tick(){
+  const now = new Date();
+  const [hh, mm, ss] = getTimePartsInTZ(now, getTZChoice());
+  const chars = [hh[0],hh[1],":",mm[0],mm[1],":",ss[0],ss[1]];
+
+  const suitChoice = getSuitChoice();
+  const [suitSymbol, suitColor] = suitForSecond(now.getSeconds());
+  const mixedMap = (suitChoice === "mixed") ? loadOrCreateMixedMap(false) : null;
+
+  ctx.fillStyle = BG;
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  // Card sizes / layout
+  const cardW = 92 * scale;
+  const cardH = 152 * scale;
+  const gap = 16 * scale;
+  const colonW = 26 * scale;
+  const outerPad = 26 * scale;
+  const totalW = (cardW*6) + (gap*7) + (colonW*2);
+
+  const startX = (canvas.width - totalW)/2;
+  const startY = (canvas.height - cardH)/2;
+
+  // Outer frame (like the original)
+  roundRect(startX - outerPad, startY - outerPad, totalW + outerPad*2, cardH + outerPad*2, 18*scale);
+  ctx.strokeStyle = BORDER;
+  ctx.lineWidth = 3*scale;
+  ctx.stroke();
+  ctx.fillStyle = (suitChoice === "mixed") ? BORDER : suitColor;
+  ctx.font = `900 ${22*scale}px Courier New, monospace`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if (suitChoice !== "mixed"){
+    ctx.fillText(suitSymbol, startX - outerPad/2, startY - outerPad/2);
+    ctx.fillText(suitSymbol, startX + totalW + outerPad/2, startY - outerPad/2);
+    ctx.fillText(suitSymbol, startX - outerPad/2, startY + cardH + outerPad/2);
+    ctx.fillText(suitSymbol, startX + totalW + outerPad/2, startY + cardH + outerPad/2);
+  } else {
+    ctx.fillText("♣♦♥♠", startX - outerPad/2, startY - outerPad/2);
+    ctx.fillText("♣♦♥♠", startX + totalW + outerPad/2, startY - outerPad/2);
+    ctx.fillText("♣♦♥♠", startX - outerPad/2, startY + cardH + outerPad/2);
+    ctx.fillText("♣♦♥♠", startX + totalW + outerPad/2, startY + cardH + outerPad/2);
+  }
+
+  let x = startX;
+  for (let i=0;i<layout.length;i++){
+    const ch = chars[i];
+    if (layout[i] === "d"){
+      const rank = digitToRank(ch);
+      if (suitChoice === "mixed"){
+        const key = mixedMap && mixedMap[i] && (mixedMap[i] in SUITS) ? mixedMap[i] : "spades";
+        const s = SUITS[key];
+        drawMiniCard(x, startY, cardW, cardH, rank, s.sym, s.color);
+      } else {
+        drawMiniCard(x, startY, cardW, cardH, rank, suitSymbol, suitColor);
+      }
+      x += cardW + gap;
+    } else {
+      if (suitChoice === "mixed"){
+        // For mixed mode, pick colon pips based on the next digit's suit.
+        const nextDigitPos = (i === 2) ? 3 : 6;
+        const key = mixedMap && mixedMap[nextDigitPos] && (mixedMap[nextDigitPos] in SUITS) ? mixedMap[nextDigitPos] : "spades";
+        const s = SUITS[key];
+        drawColon(x, startY, colonW, cardH, s.sym, s.color);
+      } else {
+        drawColon(x, startY, colonW, cardH, suitSymbol, suitColor);
+      }
+      x += colonW + gap;
+    }
+  }
+
+  requestAnimationFrame(tick);
+}
+tick();
+
+window.addEventListener("keydown", (e)=>{ if (e.key === "Escape") window.close(); });
+</script>
+</body>
+</html>
